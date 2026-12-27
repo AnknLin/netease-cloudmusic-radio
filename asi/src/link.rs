@@ -195,6 +195,7 @@ struct Link {
     last_playing: bool,
     mgr: Option<Manager>,
     next_mgr_try: Instant,
+    last_mgr_refresh: Instant, // last fresh Manager; while no session, rebuild it periodically (late SMTC registration)
     ours_playing: bool,      // Spotify was playing for our station (only then do we pause it when the player leaves)
     last_state: String,
     last_song: (String, String),
@@ -259,7 +260,7 @@ fn run() {
             if db > 0.0 { "louder" } else { "quieter" }));
     }
     let mut l = Link { vol: crate::inject::SpotifyVolume::new(), last_stats: Instant::now(), left_at: None, last_want: false,
-                       last_playing: false, mgr: None, next_mgr_try: Instant::now(), ours_playing: false, last_state: String::new(),
+                       last_playing: false, mgr: None, next_mgr_try: Instant::now(), last_mgr_refresh: Instant::now(), ours_playing: false, last_state: String::new(),
                        last_song: (String::new(), String::new()), last_err: String::new(),
                        artists: crate::artists::Artists::new(), raw: (String::new(), String::new(), String::new(), -2), all: None, read_since: None,
                        next_read: Instant::now(), last_early: 0,
@@ -559,6 +560,7 @@ impl Link {
             if Instant::now() < self.next_mgr_try { return Ok(()); }
             self.next_mgr_try = Instant::now() + Duration::from_secs(5);
             self.mgr = Some(Manager::RequestAsync()?.join()?);
+            self.last_mgr_refresh = Instant::now();
         }
         let Some(mgr) = self.mgr.as_ref() else { return Ok(()) };
         let sessions = mgr.GetSessions()?;
@@ -581,6 +583,16 @@ impl Link {
             // stale session, volume step or song text is used in between.
             self.mgr = None;
             self.next_mgr_try = Instant::now() + Duration::from_secs(12);
+            return Ok(());
+        }
+        // A session that appears after our Manager was created can be missed (seen when NetEase is started after the
+        // game and SMTC registers a few seconds late). Rebuild the Manager while NetEase runs but no session shows.
+        if !self.session && self.smtc_helper && self.mgr.is_some()
+            && self.last_mgr_refresh.elapsed() >= Duration::from_secs(10)
+            && !crate::inject::spotify_pids().is_empty() {
+            self.last_mgr_refresh = Instant::now();
+            self.mgr = None;
+            self.next_mgr_try = Instant::now();
             return Ok(());
         }
         // This tick's volume step ran without the newly appeared session. Keep skip presses queued until the next
