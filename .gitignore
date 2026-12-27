@@ -1,0 +1,18 @@
+# Rust build output
+asi/target/
+asi/debug.log
+
+# Runtime files
+*.log
+vi_radio_state.json
+vi_radio_netease_volume.txt
+vi_radio_netease_devices.txt
+
+# Release archives are uploaded as release assets
+*.zip
+
+# OS/editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
