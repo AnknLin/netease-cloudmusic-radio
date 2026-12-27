@@ -128,10 +128,12 @@ icon: texture ... the wheel shows it
 ### 有电台但没声音 / 没歌名
 
 1. 看 `vi_radio.log` 有没有 `link: 网易云没有 SMTC 会话，已调用 netease_smtc.cmd...`。
-2. 等 10 秒；还没声就看 `netease_smtc.log` 最后有没有 `NetEase SMTC enabled.`。
+2. 等 10–40 秒；还没声就看 `netease_smtc.log` 最后有没有 `NetEase SMTC session is visible.`。
 3. 手动运行 `mods\启动网易云-开启SMTC.cmd`，再进游戏。
 4. 确认网易云音量滑块在 100%。它自己的滑块比较陡，70% 已经小很多。
 5. Windows 音量混合器里网易云不能是静音；插件播放时会把它压到 -80 dB 再捕获，调走后恢复。
+
+如果先开游戏、后开网易云：插件会在检测到网易云进程后自动重启它并重复开启 SMTC，直到 Windows 里能看到会话。第一次可能要等 20–40 秒，期间不要反复点电台；`netease_smtc.log` 里会看到 `enabled (1)` 和 `session is visible (1)`。
 
 ### 游戏声音小、电台声音正常
 

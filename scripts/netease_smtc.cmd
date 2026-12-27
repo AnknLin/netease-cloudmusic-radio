@@ -18,7 +18,7 @@ if not exist "%EXE%" (
 
 start "" "%EXE%" --remote-debugging-port=9222 -minimize
 echo [%date% %time%] started exe >> "%LOG%"
-timeout /t 8 /nobreak >nul
+timeout /t 12 /nobreak >nul
 powershell -NoProfile -ExecutionPolicy Bypass -File "%PS1%" >> "%LOG%" 2>&1
 echo [%date% %time%] powershell done error=%errorlevel% >> "%LOG%"
 if /I not "%~1"=="/quiet" pause

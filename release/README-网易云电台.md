@@ -86,10 +86,12 @@ album_art_api = true
 看 `mods\vi_radio.log`：正常会有 `vi_radio loaded`、`game image ... code of build 1.0.2.1`、`step 2 done`。没有加载日志说明 VODKA 没启用这个 ASI，或游戏版本不是 1.0.2.1。
 
 **有电台但没声音 / 没歌名**
-1. 先看 `mods\vi_radio.log` 有没有 `link: 网易云没有 SMTC 会话，已调用 netease_smtc.cmd...`。有的话等 10 秒；还没声就看 `mods\netease_smtc.log` 是否 `NetEase SMTC enabled.`。
+1. 先看 `mods\vi_radio.log` 有没有 `link: 网易云没有 SMTC 会话，已调用 netease_smtc.cmd...`。有的话等 10–40 秒；还没声就看 `mods\netease_smtc.log` 最后有没有 `NetEase SMTC session is visible.`。
 2. 手动运行一次 `mods\启动网易云-开启SMTC.cmd`，再进游戏。
 3. 确认网易云音量滑块拉到 100%（它自己的滑块很陡，70% 已经小很多）。
 4. Windows 音量混合器里网易云被静音：插件播放时会把它压到 -80 dB 再捕获，调走后恢复；如果游戏崩溃残留，重启游戏会自动恢复。
+
+如果先开游戏、后开网易云，插件会自动重启网易云并重复开启 SMTC，直到 Windows 里能看到会话；第一次可能要等 20–40 秒，期间不要反复点电台。
 
 **声音比游戏电台小 / 大**
 `vi_radio.toml` 的 `volume_db` 默认 0，范围 -20 到 +10；觉得电台比游戏音效响就调到 -3 或 -6，觉得小就调到 +2 或 +3。它只改网易云电台，不改游戏音效。

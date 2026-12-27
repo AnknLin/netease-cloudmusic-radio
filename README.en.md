@@ -128,10 +128,12 @@ icon: texture ... the wheel shows it
 ### Station exists but there is no audio or title
 
 1. Check `vi_radio.log` for `link: 网易云没有 SMTC 会话，已调用 netease_smtc.cmd...`.
-2. Wait 10 seconds; then check the end of `netease_smtc.log` for `NetEase SMTC enabled.`
+2. Wait 10–40 seconds; then check the end of `netease_smtc.log` for `NetEase SMTC session is visible.`
 3. Run `mods\启动网易云-开启SMTC.cmd` manually and restart the game.
 4. Make sure NetEase's own volume slider is at 100%. Its slider is steep; 70% is already much quieter.
 5. Make sure NetEase is not muted in the Windows volume mixer. While the station plays, the plugin lowers its session to -80 dB for capture and restores it when you leave.
+
+If the game is started before NetEase, the plugin restarts NetEase after it appears and keeps enabling SMTC until Windows lists the session. The first time can take 20–40 seconds; do not click the station repeatedly. `netease_smtc.log` should show `enabled (1)` and `session is visible (1)`.
 
 ### Game audio is quiet but the radio is loud
 

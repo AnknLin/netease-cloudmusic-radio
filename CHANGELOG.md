@@ -10,6 +10,7 @@ First public release.
 - Album cover on the station icon, with a NetEase public API fallback when SMTC has no thumbnail.
 - Keyboard and controller track skipping.
 - NetEase SMTC A/B gate repair helper.
+- Fixed SMTC registration when the game is started before NetEase: the helper now retries and verifies the Windows media session.
 - Configurable gain, default 0 dB.
 - Upstream auto-update disabled.
 

@@ -36,14 +36,46 @@ function Try-Enable($page) {
     }
 }
 
+# After the method returns, check Windows' own media session list. The method can report success before the session is
+# registered (seen when NetEase was started after the game); only a visible session helps the radio.
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$null = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType = WindowsRuntime]
+$asTask = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+    $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
+})[0]
+function Get-SmtcCount {
+    try {
+        $task = $asTask.MakeGenericMethod([Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]).Invoke($null, @(
+            [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager]::RequestAsync()))
+        $task.Wait()
+        $mgr = $task.Result
+        $n = 0
+        foreach ($s in $mgr.GetSessions()) {
+            $id = [string]$s.SourceAppUserModelId
+            if ($id -match 'cloudmusic|netease') { $n++ }
+        }
+        return $n
+    } catch { return 0 }
+}
+
 $deadline = (Get-Date).AddSeconds(45)
+$okCount = 0
 while ((Get-Date) -lt $deadline) {
     try {
         $targets = Invoke-RestMethod -Uri "$base/json" -TimeoutSec 1
         $page = @($targets) | Where-Object { $_.type -eq 'page' -and $_.webSocketDebuggerUrl } | Select-Object -First 1
         if ($page -and (Try-Enable $page)) {
-            Write-Host "NetEase SMTC enabled."
-            exit 0
+            $okCount++
+            Write-Host "NetEase SMTC enabled ($okCount)."
+            # The method can return before the session is registered; wait and check Windows' list.
+            Start-Sleep -Seconds 2
+            $count = Get-SmtcCount
+            if ($count -gt 0) {
+                Write-Host "NetEase SMTC session is visible ($count)."
+                exit 0
+            }
+            Write-Host "NetEase SMTC session is not visible yet; retrying."
+            continue
         }
     } catch { }
     Start-Sleep -Milliseconds 700

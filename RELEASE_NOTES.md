@@ -10,6 +10,7 @@ First public release. GTA VI Xbox Series 1.0.2.1 / VODKA 0.9.x only.
 - 键盘 `[` / `]` 切歌；Xbox 按住十字键左 + B / X，DualSense 按住十字键左 + Circle / Square。
 - 内置网易云 SMTC 灰度修复脚本。
 - 音量增益默认 0 dB，可在 `vi_radio.toml` 调整。
+- 修复：先开游戏、后开网易云时，SMTC 第一次调用可能未注册成功；现在会重复开启并检查 Windows 会话，最多等待约 45 秒。
 
 这是早期版本，可能还有小问题。反馈请附 `vi_radio.log`。
 
@@ -21,6 +22,7 @@ First public release. GTA VI Xbox Series 1.0.2.1 / VODKA 0.9.x only.
 - Keyboard `[` / `]`; Xbox hold D-pad Left + B / X; DualSense hold D-pad Left + Circle / Square.
 - Built-in workaround for NetEase's SMTC A/B gate.
 - Default gain 0 dB, configurable in `vi_radio.toml`.
+- Fixed: when the game is started before NetEase, the first SMTC call could return before the session was registered. The helper now retries and checks Windows' session list for up to about 45 seconds.
 
 Early release; expect a few rough edges. Include `vi_radio.log` when reporting an issue.
 
