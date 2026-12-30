@@ -28,9 +28,9 @@ if not exist "%EXE%" (
 )
 
 echo Starting NetEase...
-start "" "%EXE%" --remote-debugging-port=9222 -minimize
+start "" "%EXE%" --remote-debugging-port=9222
 echo [%date% %time%] started exe >> "%LOG%"
-timeout /t 8 /nobreak >nul
+timeout /t 12 /nobreak >nul
 
 echo Waiting for its debug port...
 powershell -NoProfile -ExecutionPolicy Bypass -File "%PS1%" >> "%LOG%" 2>&1

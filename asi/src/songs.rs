@@ -67,10 +67,12 @@ static LIST_MOVED: AtomicBool = AtomicBool::new(false);
 static LIST_MOVED_SAID: AtomicBool = AtomicBool::new(false);
 /// The station the last song-name query was about, from the title key function (run only by the title helper, which the
 /// game runs for the radio whose wheel is open, or whose song shows): `count << 2 | in_car << 1 | ours`, ours = 1 for our
-/// station's stream, in_car = 1 when the player's radio was on (in a car, where the lookups run for every station the
-/// wheel passes and the car's radio says which station it is on; noted here, as it happens, so a delayed link tick after
-/// the player got out can't count it). link.rs takes it each tick: a radio in the world whose wheel shows our station
-/// (the house radio the player tunes, #18) counts as the player's own radio, as the car radio does.
+/// station's stream, in_car = 1 while the player is in a vehicle (there the wheel lookups run for every station it
+/// passes and the car's radio says which station it is on; noted here, as it happens, so a delayed link tick after
+/// the player got out can't count it). Not radio_on(r): on foot with headphones that flag is on too (seen 2026-12-30:
+/// the wheel lookups that tuned our station on the headphones were thrown away as car ones, so it never played).
+/// link.rs takes it each tick: a radio in the world whose wheel shows our station (the house radio the player tunes,
+/// #18) or the headphones on foot counts as the player's own radio, as the car radio does.
 pub static WHEEL: AtomicU64 = AtomicU64::new(0);
 static ORIG_RESOLVE: AtomicUsize = AtomicUsize::new(0);
 static PATCHES: Mutex<Vec<(usize, Vec<u8>, Vec<u8>)>> = Mutex::new(Vec::new());
@@ -151,7 +153,9 @@ unsafe extern "system" fn title_stream_key_hook(out: *mut u32, stream: usize) {
     if stream != 0 {
         let image = crate::image_base();
         let r = if image != 0 { radio_object(image) } else { 0 };
-        let car = r != 0 && radio_on(r);
+        // in a vehicle, not "radio on": on foot with headphones radio_on(r) is on too, and those lookups are the
+        // player's own tuning (see WHEEL above)
+        let car = r != 0 && unsafe { rq(r + O_PLAYER_VEH) != 0 };
         WHEEL.store((((WHEEL.load(Ordering::Relaxed) >> 2) + 1) << 2) | (car as u64) << 1 | ours as u64, Ordering::Relaxed);
     }
     if ours && !out.is_null() { *out = (TITLE_KEY.load(Ordering::Relaxed) as u32).wrapping_add(gen()); }

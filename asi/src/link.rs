@@ -42,6 +42,15 @@ const GRACE: Duration = Duration::from_secs(2);
 const HANDBACK_GRACE: Duration = Duration::from_secs(2);
 /// Our station on this long with 网易云 running but not in Windows' media controls: the log says why it does not play.
 const NO_SESSION_TELL: Duration = Duration::from_secs(20);
+/// 网易云 running without a media session: run netease_smtc.cmd again this long after its last run, unless a session
+/// was seen since then (then it only has to be this long since that run: the helper takes about 7-10 s on that path).
+/// Covers both the SMTC A/B gate and a session that disappears again after the helper had enabled it (seen 2026-12-28,
+/// about 10 s after the helper reported it stable: the one-shot trigger left the station dead for the whole session).
+const SMTC_HELPER_RETRY: Duration = Duration::from_secs(24);
+const SMTC_HELPER_AGAIN: Duration = Duration::from_secs(8);
+/// After this many helper runs in a row that never produced a session, retry only this often.
+const SMTC_HELPER_RETRY_SLOW: Duration = Duration::from_secs(90);
+const SMTC_HELPER_QUIET_RUNS: u32 = 3;
 /// pause_on_start: how long after the link starts (the game world is up) a 网易云 already playing is left alone, then
 /// paused; and how long a refused pause is retried after that.
 const START_PAUSE_AFTER: Duration = Duration::from_secs(15);
@@ -95,7 +104,8 @@ pub fn start_pause_on_start() {
 
 /// 网易云 3.x gates SMTC behind an A/B test; some accounts are in neither group and never register. If NetEase is
 /// running without a media session, run the helper next to the ASI: it restarts NetEase with a local debug port and
-/// calls its own `player.setSMTCEnable(true)`, which bypasses the gate. One try per game start.
+/// calls its own `player.setSMTCEnable(true)`, which bypasses the gate. The caller runs it again while the session
+/// stays missing (a session can also disappear right after the helper has enabled it).
 pub fn spawn_smtc_helper() {
     let toml = std::fs::read_to_string(crate::our_dir().join("vi_radio.toml")).unwrap_or_default();
     if !toml_bool(&toml, "auto_enable_smtc").unwrap_or(true) {
@@ -109,7 +119,7 @@ pub fn spawn_smtc_helper() {
     }
     use std::os::windows::process::CommandExt;
     match std::process::Command::new("cmd.exe").arg("/c").arg(&cmd).arg("/quiet").creation_flags(0x08000000).spawn() {
-        Ok(_) => log("link: 网易云没有 SMTC 会话，已调用 netease_smtc.cmd 重启网易云并打开 SMTC（约 10 s，之后电台自动接上）"),
+        Ok(_) => log("link: 网易云没有 SMTC 会话，已调用 netease_smtc.cmd 打开 SMTC（网易云没带调试端口时会先重启它；约 10 s，之后电台自动接上）"),
         Err(e) => log(&format!("link: 启动 netease_smtc.cmd 失败：{e}")),
     }
 }
@@ -215,11 +225,15 @@ struct Link {
     continuous: bool,               // vi_radio.toml continuous_playback, default false
     in_vehicle: bool,               // the player was in a vehicle at the last tick
     left_car: bool,                 // got out of the vehicle: the car's radio no longer counts for playing it
+    odd_plays_logged: bool,         // the log noted the game playing our station in a vehicle not tuned to it
+    no_app_told: bool,              // the wheel says "请打开网易云音乐" while the desktop app is not running
     was_playing: bool,              // 网易云 was already playing when our station took it
     session: bool,                  // 网易云 was in Windows' media controls at the last look (only then is it lowered)
     no_session_told: bool,          // the log said once that 网易云 runs without a media session
     no_session_since: Option<Instant>, // our station on and no media session of 网易云 since then
-    smtc_helper: bool,              // tried netease_smtc.cmd once (the SMTC A/B gate workaround)
+    smtc_helper_at: Option<Instant>,   // when netease_smtc.cmd was last started (the SMTC A/B gate workaround)
+    smtc_helper_had_session: bool,     // a session was seen since that run
+    smtc_helper_runs: u32,             // helper runs since a session was last seen (backoff when it never works)
     loud: crate::loud::Loud,        // local files at the loudness of streamed songs
     local: Option<bool>,            // the song is a local file (None: not known yet)
     local_until: Option<Instant>,   // look for a local file's bar until then
@@ -265,8 +279,8 @@ fn run() {
                        artists: crate::artists::Artists::new(), raw: (String::new(), String::new(), String::new(), -2), all: None, read_since: None,
                        next_read: Instant::now(), last_early: 0,
                        last_carrier: f32::NAN.to_bits(), last_sid: 0x10000, pause_on_start: true, continuous: false,
-                       start_at: None, start_until: None, in_vehicle: false, left_car: false,
-                       was_playing: false, session: false, no_session_told: false, no_session_since: None, smtc_helper: false, loud, local: None, local_until: None,
+                       start_at: None, start_until: None, in_vehicle: false, left_car: false, odd_plays_logged: false,
+                       was_playing: false, session: false, no_session_told: false, no_session_since: None, smtc_helper_at: None, smtc_helper_had_session: false, smtc_helper_runs: 0, no_app_told: false, loud, local: None, local_until: None,
                        art: crate::art::Art::new(toml_bool(&toml, "album_art").unwrap_or(true),
                                                 toml_bool(&toml, "album_art_api").unwrap_or(true)), diag: crate::diag::Diag::new() };
     if l.loud.is_on() { crate::files::start(l.loud.file_keys()); } // local files measured before they play
@@ -358,9 +372,11 @@ static WHEEL_TAKEN: AtomicU64 = AtomicU64::new(0);
 /// in the world (the house radio) has no station of the player's to read: tuning it with its wheel to our station makes
 /// it the player's own radio (the credit below), which then lasts while the game goes on playing the station, as for a
 /// car the player got out of: until it is switched off or to another station, or the game stops playing it (2026-12-18
-/// log: the game kept playing the house radio a block away; the song helpers ran only while its wheel was open). Only
-/// on foot: a lookup made with the player's radio on (in a car: the lookups run for every station the wheel passes,
-/// 2026-12-18 log: ours, VCRR's and others within a second) counts as nothing.
+/// log: the game kept playing the house radio a block away; the song helpers ran only while its wheel was open).
+/// Only on foot: a lookup made in a vehicle (in a car: the lookups run for every station the wheel passes, 2026-12-18
+/// log: ours, VCRR's and others within a second) counts as nothing. The in-vehicle bit is the player being in a car
+/// (songs::WHEEL), not radio_on(r): on foot with headphones radio_on is on too (2026-12-30: the headphones' wheel
+/// lookups were dropped and tuning our station there never played).
 fn wheel_since(w: u64, taken: u64) -> (bool, bool) {
     if w >> 2 == taken >> 2 || w & 2 != 0 { (false, false) } else if w & 1 == 1 { (true, false) } else { (false, true) }
 }
@@ -437,8 +453,10 @@ fn want_now() -> bool {
     let own_at = own_credit(by_radio || wheel_ours, other || away, plays, OWN_AT_MS.load(Ordering::Relaxed), prev, now);
     let own = own_alive(own_at, prev, now);
     let in_vehicle = unsafe { rq(r + O_PLAYER_VEH) != 0 };
-    (by_radio || (game_counts(plays, own, WORLD_RADIOS.load(Ordering::Relaxed)) && (in_vehicle || !LEFT_CAR.load(Ordering::Relaxed))))
-        && !crate::close::closing()
+    let left_car = LEFT_CAR.load(Ordering::Relaxed);
+    let tuned = unsafe { player_tuned(image, r) } == clone;
+    ((by_radio && !left_car) || (game_counts(plays, own, WORLD_RADIOS.load(Ordering::Relaxed)) && (in_vehicle || !left_car))
+        || (plays && in_vehicle && tuned && !left_car)) && !crate::close::closing()
 }
 
 impl Link {
@@ -477,12 +495,18 @@ impl Link {
         let clone = crate::setup::CLONE.load(Ordering::Relaxed);
         // the player's car radio, driver or passenger (current_station alone is 0 for a passenger)
         let (cur, on) = if r != 0 { (unsafe { player_station(image, r) }, radio_on(r)) } else { (0, false) };
+        let tuned = r != 0 && clone != 0 && unsafe { player_tuned(image, r) } == clone;
         let by_radio = clone != 0 && cur == clone && on;
         let plays = clone != 0 && game_plays_us(); // game_plays_us always runs once set up: it follows the hit count
         let other = on && cur != 0 && cur != clone; // the player's radio on another station
         let (now, prev) = (uptime_ms(), TICK_AT_MS.load(Ordering::Relaxed));
         let w = crate::songs::WHEEL.load(Ordering::Relaxed);
-        let (wheel_ours, wheel_other) = wheel_since(w, WHEEL_TAKEN.swap(w, Ordering::Relaxed));
+        let wt = WHEEL_TAKEN.swap(w, Ordering::Relaxed);
+        if (w >> 2) != (wt >> 2) && (w & 1) == 1 {
+            log(&format!("link: wheel lookup -> our station ({}; left_car={})",
+                if (w & 2) != 0 { "in a vehicle: ignored" } else { "on foot: counts" }, self.left_car));
+        }
+        let (wheel_ours, wheel_other) = wheel_since(w, wt);
         let away = tuned_away(by_radio, wheel_ours, wheel_other, WHEEL_AWAY.load(Ordering::Relaxed));
         let by_wheel = own_by_wheel(by_radio, wheel_ours, OWN_BY_WHEEL.load(Ordering::Relaxed));
         OWN_BY_WHEEL.store(by_wheel, Ordering::Relaxed);
@@ -516,9 +540,35 @@ impl Link {
             LEFT_CAR.store(false, Ordering::Relaxed);
             log("link: a radio on foot was tuned to the station: playing it there");
         }
+        // The game is playing our station for the car radio the player's car is tuned to: that is the player's own
+        // radio even when the game's radio-on / emitter-state flags do not say so (seen 2026-12-28 22:0x: after
+        // switching to another station and back the game played our station's wave players for 7 s with radio_on
+        // false and nothing playing it). Only in a vehicle: the car left running on foot still does not count.
+        let by_tuned = plays && in_vehicle && tuned && !by_radio;
+        // game playing our station in a vehicle without the player's radio tuned to it (another car still running?):
+        // worth a line in the log if it keeps matching nothing we would play for
+        let odd = plays && in_vehicle && !tuned && !self.left_car;
+        if odd && !self.odd_plays_logged {
+            let st = if r != 0 { unsafe { player_emitter_state(image, r) } } else { 0xffffffff };
+            log(&format!("link: the game plays our station in a vehicle, but the player's radio is not tuned to it (radio_on={on} emitter_state={st})"));
+        }
+        self.odd_plays_logged = odd;
         // the game window is closing (close.rs): the station is over, 网易云 is neither lowered nor asked to play, and
-        // if it plays for the station it is paused below, without the grace
-        let want = (by_radio || (by_game && !self.left_car)) && !crate::close::closing();
+        // if it plays for the station it is paused below, without the grace. Getting out of the car suppresses the
+        // car radio too: the game keeps feeding its wave players for a moment, but the phone/call audio must not be
+        // taken over by our station after the player is on foot.
+        let want = (by_radio || by_game || by_tuned) && !self.left_car && !crate::close::closing();
+        // No desktop app at all: the wheel would otherwise stay blank. Put the request in the station's title, the
+        // same text the wheel already reads; a session's real title replaces it when the app starts.
+        if want && crate::inject::spotify_pids().is_empty() {
+            if !self.no_app_told {
+                unsafe { songs::set_song("请打开网易云音乐", ""); }
+                log("link: 网易云音乐没有运行：电台标题提示“请打开网易云音乐”");
+                self.no_app_told = true;
+            }
+        } else if !crate::inject::spotify_pids().is_empty() {
+            self.no_app_told = false;
+        }
         // Lower Spotify only while a started capture can feed the game; errors/restarters restore desktop output.
         let inj = crate::inject::installed() && crate::beat::available();
         if want { self.left_at = None; } else if self.ours_playing && self.left_at.is_none() { self.left_at = Some(Instant::now()); }
@@ -572,23 +622,43 @@ impl Link {
             }
         }
         let appeared = !self.session && app.is_some();
+        let lost = self.session && app.is_none();
         self.session = app.is_some();
-        if self.session { self.no_session_since = None; }
-        // No media session but NetEase is running: it is in the SMTC A/B test's off group (or its switch is off).
-        // Restart it through the helper once; link keeps polling and picks the new session up.
-        if !self.session && !self.smtc_helper && !crate::inject::spotify_pids().is_empty() {
-            self.smtc_helper = true;
-            spawn_smtc_helper();
-            // NetEase is restarted behind our back: ask for a fresh manager once it is back, and skip this tick so no
-            // stale session, volume step or song text is used in between.
-            self.mgr = None;
-            self.next_mgr_try = Instant::now() + Duration::from_secs(12);
-            return Ok(());
+        if self.session {
+            self.no_session_since = None;
+            if self.smtc_helper_at.is_some() { self.smtc_helper_had_session = true; }
+            self.smtc_helper_runs = 0;
+        }
+        if lost { log("link: 网易云's SMTC session disappeared; link will run the helper again if it stays missing"); }
+        // No media session but NetEase is running: it is in the SMTC A/B test's off group (or its switch is off), or
+        // the session it had went away again. Run the helper; while no session shows, run it again after a while.
+        if !self.session && !crate::inject::spotify_pids().is_empty() {
+            let now = Instant::now();
+            let due = match self.smtc_helper_at {
+                Some(t) => {
+                    let since = now.duration_since(t);
+                    if self.smtc_helper_had_session { since >= SMTC_HELPER_AGAIN }
+                    else if self.smtc_helper_runs > SMTC_HELPER_QUIET_RUNS { since >= SMTC_HELPER_RETRY_SLOW }
+                    else { since >= SMTC_HELPER_RETRY }
+                }
+                None => true,
+            };
+            if due {
+                self.smtc_helper_at = Some(now);
+                self.smtc_helper_had_session = false;
+                self.smtc_helper_runs = self.smtc_helper_runs.saturating_add(1);
+                spawn_smtc_helper();
+                // NetEase is restarted behind our back when its debug port is not open: ask for a fresh manager soon,
+                // and skip this tick so no stale session, volume step or song text is used in between.
+                self.mgr = None;
+                self.next_mgr_try = Instant::now() + Duration::from_secs(2);
+                return Ok(());
+            }
         }
         // A session that appears after our Manager was created can be missed (seen when NetEase is started after the
         // game and SMTC registers a few seconds late). Rebuild the Manager while NetEase runs but no session shows.
-        if !self.session && self.smtc_helper && self.mgr.is_some()
-            && self.last_mgr_refresh.elapsed() >= Duration::from_secs(10)
+        if !self.session && self.smtc_helper_at.is_some() && self.mgr.is_some()
+            && self.last_mgr_refresh.elapsed() >= Duration::from_secs(3)
             && !crate::inject::spotify_pids().is_empty() {
             self.last_mgr_refresh = Instant::now();
             self.mgr = None;
@@ -715,7 +785,9 @@ impl Link {
             self.art.tick(&props, &key);
             self.publish_song(&title, &artist);
         }
-        let via = if by_radio || !by_game { "" } else if own { " via=own" } else { " via=world" };
+        let via = if by_radio || (!by_game && !by_tuned) { "" }
+            else if by_game { if own { " via=own" } else { " via=world" } }
+            else { " via=tuned" };
         self.state(format!("ours={want} radio_on={on}{via}{} netease={} {title}",
             if grace { " (grace)" } else { "" }, status_name(status)));
         Ok(())

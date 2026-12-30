@@ -58,7 +58,9 @@ function Get-SmtcCount {
     } catch { return 0 }
 }
 
-$deadline = (Get-Date).AddSeconds(45)
+# Cold start can take ~10 s before the session shows (seen), plus 4 s of stability. The launcher runs this again
+# while the session stays missing, so a short deadline keeps the runs from piling up.
+$deadline = (Get-Date).AddSeconds(18)
 $okCount = 0
 while ((Get-Date) -lt $deadline) {
     try {
@@ -68,13 +70,23 @@ while ((Get-Date) -lt $deadline) {
             $okCount++
             Write-Host "NetEase SMTC enabled ($okCount)."
             # The method can return before the session is registered; wait and check Windows' list.
-            Start-Sleep -Seconds 2
+            Start-Sleep -Milliseconds 500
             $count = Get-SmtcCount
             if ($count -gt 0) {
-                Write-Host "NetEase SMTC session is visible ($count)."
-                exit 0
+                Write-Host "NetEase SMTC session is visible ($count); checking stability."
+                $stable = 0
+                for ($i = 0; $i -lt 4; $i++) {
+                    Start-Sleep -Seconds 1
+                    if ((Get-SmtcCount) -gt 0) { $stable++ } else { break }
+                }
+                if ($stable -ge 4) {
+                    Write-Host "NetEase SMTC session is stable (4 s)."
+                    exit 0
+                }
+                Write-Host "NetEase SMTC session disappeared; retrying."
+            } else {
+                Write-Host "NetEase SMTC session is not visible yet; retrying."
             }
-            Write-Host "NetEase SMTC session is not visible yet; retrying."
             continue
         }
     } catch { }

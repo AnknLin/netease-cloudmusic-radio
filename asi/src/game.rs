@@ -55,10 +55,14 @@ pub unsafe fn player_station(image: usize, r: usize) -> usize {
 }
 /// The station the player's car radio is tuned to, playing or not (emitter+0x1c0, as the wheel's song text helpers read
 /// it); without a vehicle emitter, R+0xF60.
-#[cfg(feature = "dev")]
 pub unsafe fn player_tuned(image: usize, r: usize) -> usize {
     let em = player_emitter(image, r);
     if em != 0 { rq(em + EM_STATION) } else { current_station(r) }
+}
+/// Emitter state of the player's car radio (EM_STATE), 0xffffffff when there is no vehicle emitter.
+pub unsafe fn player_emitter_state(image: usize, r: usize) -> u32 {
+    let em = player_emitter(image, r);
+    if em != 0 { rd(em + EM_STATE) } else { 0xffffffff }
 }
 pub fn station_at(r: usize, i: usize) -> usize { unsafe { rq(r + O_LIST + 8 * i) } }
 pub fn station_hash(st: usize) -> u32 {
